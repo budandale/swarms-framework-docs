@@ -324,7 +324,7 @@ for i, result in enumerate(results):
 
 ### batch_agent_execution()
 
-Runs a list of agents on a parallel list of tasks, with an optional parallel list of images. Each `agents[i]` runs `tasks[i]`. Unlike `batched_grid_agent_execution`, it accepts plain callables and returns `None` for a failed slot instead of the exception.
+Runs a list of agents on a parallel list of tasks, with an optional parallel list of images. Each `agents[i]` runs `tasks[i]`. You can also pass plain callables. If a call raises an exception, you receive that exception in the corresponding result slot.
 
 ```python
 def batch_agent_execution(
@@ -368,6 +368,39 @@ for agent, result in zip(agents, results):
 ```
 
 Use `run_agents_concurrently` when every agent runs the same task, and `batch_agent_execution`, `batched_grid_agent_execution` or `run_agents_with_different_tasks` when each agent gets its own task.
+
+#### Handle individual failures
+
+Use the result index to identify which task failed. A callable may successfully return `None`, so checking for `None` would mark a successful call as a failure and miss a raised exception.
+
+Try this example without an API key. The first input is valid but contains no label. The second input has an invalid format. The third produces a label.
+
+```python
+from swarms import batch_agent_execution
+
+
+def read_label(task, img):
+    if not task:
+        return None
+    if not task.startswith("label="):
+        raise ValueError("Expected label=<text>")
+    return task[6:]
+
+
+tasks = ["", "invalid", "label=ready"]
+results = batch_agent_execution([read_label] * len(tasks), tasks)
+
+assert results[0] is None
+assert isinstance(results[1], ValueError)
+assert results[2] == "ready"
+
+failed = [i for i, value in enumerate(results) if isinstance(value, Exception)]
+assert failed == [1]
+```
+
+The worker logs the error for the second input. The other calls still finish. If you retry, correct the malformed input first and submit only the failed task. This avoids repeating successful calls that may have side effects.
+
+Keep the call to `batch_agent_execution` itself inside a `try` block if you need to handle setup failures. A length mismatch raises `ValueError` before the workers start, so you have no result list to inspect in that case.
 
 ### run_agents_with_different_tasks()
 
@@ -445,20 +478,8 @@ def get_swarms_info(swarms: List[Callable]) -> str
 ```python
 from swarms import get_swarms_info
 
-swarms = [
-    # Your swarm objects here
-]
-
-info = get_swarms_info(swarms)
-print(info)
-# Output:
-# Available Swarms:
-#
-# [Swarm 1]
-# Name: ResearchSwarm
-# Description: A swarm for research tasks
-# Length of Agents: 3
-# Swarm Type: hierarchical
+print(get_swarms_info([]))
+# No swarms currently available in the system.
 ```
 
 ### get_agents_info()
@@ -632,7 +653,7 @@ except Exception as e:
 | **Async/Await** | Use async functions for better concurrency control and platform optimizations |
 | **Image Support** | Pass image data to agents that support multimodal processing for enhanced capabilities |
 | **Dictionary Output** | Use `return_agent_output_dict=True` for structured results with agent name mapping |
-| **Error Handling** | The thread-pool functions return a failed agent's exception (or `None` for `batch_agent_execution`) in its slot. `run_single_agent`, `run_agent_async`, `run_agents_concurrently_async` and `run_agents_concurrently_multiprocess` propagate the exception |
+| **Error Handling** | The thread-pool functions return a failed agent's exception in its slot. `run_single_agent`, `run_agent_async`, `run_agents_concurrently_async` and `run_agents_concurrently_multiprocess` propagate the exception |
 | **Concurrency Cap** | `run_agents_concurrently_async(..., max_concurrency=N)` bounds in-flight agents; `run_agents_concurrently` and the grid functions are bounded by `max_workers` |
 
 ## Best Practices
